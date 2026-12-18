@@ -134,6 +134,10 @@ func test1u(t *testing.T, max int) {
 			t.Fatal(err)
 		}
 	}
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -200,6 +204,10 @@ func test2u(t *testing.T, max int) {
 			t.Fatal(err)
 		}
 	}
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -282,6 +290,10 @@ func test3u(t *testing.T, max int) {
 		}
 		alloc.UintptrFree(b.p)
 	}
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -301,6 +313,10 @@ func TestUFree(t *testing.T) {
 	}
 
 	if err := alloc.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := alloc.Trim(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -328,6 +344,27 @@ func TestUMalloc(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("%+v", alloc)
+	}
+}
+
+func TestUMallocSizeOverflow(t *testing.T) {
+	var alloc Allocator
+
+	defer alloc.Close()
+
+	p, err := alloc.UintptrMalloc(int(^uint(0) >> 1))
+	if err == nil {
+		t.Fatalf("UintptrMalloc returned %#x, want an error", p)
+	}
+	if p != 0 {
+		t.Fatalf("UintptrMalloc returned %#x with error %v", p, err)
+	}
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -398,6 +435,10 @@ func test1(t *testing.T, max int) {
 			t.Fatal(err)
 		}
 	}
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -463,6 +504,10 @@ func test2(t *testing.T, max int) {
 			t.Fatal(err)
 		}
 	}
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -541,6 +586,10 @@ func test3(t *testing.T, max int) {
 		}
 		alloc.Free(b)
 	}
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -560,6 +609,10 @@ func TestFree(t *testing.T) {
 	}
 
 	if err := alloc.Free(b[:0]); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := alloc.Trim(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -587,6 +640,163 @@ func TestMalloc(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("%+v", alloc)
+	}
+}
+
+func TestTrim(t *testing.T) {
+	var alloc Allocator
+
+	defer alloc.Close()
+
+	// Draining a size class retains its page instead of unmapping it.
+	p, err := alloc.UintptrMalloc(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	regs := len(alloc.regs)
+	mmaps := alloc.Mmaps
+	if err := alloc.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+
+	if g, e := len(alloc.regs), regs; g != e {
+		t.Fatalf("mapped pages %v, expected %v", g, e)
+	}
+
+	// Cycling the class reuses the retained page instead of acquiring new ones.
+	for i := 0; i < 1<<14; i++ {
+		if p, err = alloc.UintptrMalloc(1); err != nil {
+			t.Fatal(err)
+		}
+
+		if err = alloc.UintptrFree(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g, e := len(alloc.regs), regs; g != e {
+		t.Fatalf("mapped pages %v, expected %v", g, e)
+	}
+
+	if counters && alloc.Mmaps != mmaps {
+		t.Fatalf("mmaps %v, expected %v", alloc.Mmaps, mmaps)
+	}
+
+	// A page with a live slot is not released by Trim.
+	if p, err = alloc.UintptrMalloc(1); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	if g, e := len(alloc.regs), 1; g != e {
+		t.Fatalf("mapped pages %v, expected %v", g, e)
+	}
+
+	// Trim releases the page once it is empty again.
+	if err := alloc.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("%+v", alloc)
+	}
+}
+
+func TestTrimClasses(t *testing.T) {
+	var alloc Allocator
+
+	defer alloc.Close()
+
+	// Retention is per size class and bounded by one page each.
+	var a []uintptr
+	var classes int
+	for log := uint(0); log <= maxSlotSizeLog; log++ {
+		p, err := alloc.UintptrMalloc(1 << log)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		a = append(a, p)
+	}
+	for _, p := range a {
+		if err := alloc.UintptrFree(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for log := range alloc.pages {
+		if alloc.pages[log] != 0 {
+			classes++
+		}
+	}
+	minLog := 0
+	for 1<<minLog < int(mallocAllign) {
+		minLog++
+	}
+	if g, e := classes, int(maxSlotSizeLog)-minLog+1; g != e {
+		t.Fatalf("retained classes %v, expected %v", g, e)
+	}
+
+	e := classes
+	if canCarve {
+		// Slab pages are acquired slabBatch at a time; the classes
+		// carve their pages from whole batches.
+		e = roundup(classes, slabBatch)
+	}
+	if g := len(alloc.regs); g != e {
+		t.Fatalf("mapped pages %v, expected %v (retained classes %v)", g, e, classes)
+	}
+
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("%+v", alloc)
+	}
+}
+
+func TestTrimBigPage(t *testing.T) {
+	var alloc Allocator
+
+	defer alloc.Close()
+
+	// A page backing a single big allocation is retained for reuse;
+	// Trim returns it.
+	p, err := alloc.UintptrMalloc(maxSlotSize + 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if (*page)(unsafe.Pointer(p&^uintptr(pageMask))).log != 0 {
+		t.Fatal("not a dedicated page")
+	}
+
+	regs := len(alloc.regs)
+	if err := alloc.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+
+	if g, e := len(alloc.regs), regs; g != e {
+		t.Fatalf("regs %v, want %v: freed region was unmapped, not retained", g, e)
+	}
+
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		t.Fatalf("%+v", alloc)
 	}
@@ -611,6 +821,10 @@ func benchmarkFree(b *testing.B, size int) {
 		alloc.Free(b)
 	}
 	b.StopTimer()
+	if err := alloc.Trim(); err != nil {
+		b.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		b.Fatalf("%+v", alloc)
 	}
@@ -639,6 +853,10 @@ func benchmarkCalloc(b *testing.B, size int) {
 	for _, b := range a {
 		alloc.Free(b)
 	}
+	if err := alloc.Trim(); err != nil {
+		b.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		b.Fatalf("%+v", alloc)
 	}
@@ -681,6 +899,10 @@ func benchmarkMalloc(b *testing.B, size int) {
 	for _, b := range a {
 		alloc.Free(b)
 	}
+	if err := alloc.Trim(); err != nil {
+		b.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		b.Fatalf("%+v", alloc)
 	}
@@ -709,6 +931,10 @@ func benchmarkUintptrFree(b *testing.B, size int) {
 		alloc.UintptrFree(p)
 	}
 	b.StopTimer()
+	if err := alloc.Trim(); err != nil {
+		b.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		b.Fatalf("%+v", alloc)
 	}
@@ -737,6 +963,10 @@ func benchmarkUintptrCalloc(b *testing.B, size int) {
 	for _, p := range a {
 		alloc.UintptrFree(p)
 	}
+	if err := alloc.Trim(); err != nil {
+		b.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		b.Fatalf("%+v", alloc)
 	}
@@ -765,6 +995,10 @@ func benchmarkUintptrMalloc(b *testing.B, size int) {
 	for _, p := range a {
 		alloc.UintptrFree(p)
 	}
+	if err := alloc.Trim(); err != nil {
+		b.Fatal(err)
+	}
+
 	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
 		b.Fatalf("%+v", alloc)
 	}
@@ -773,3 +1007,122 @@ func benchmarkUintptrMalloc(b *testing.B, size int) {
 func BenchmarkUintptrMalloc16(b *testing.B) { benchmarkUintptrMalloc(b, 1<<4) }
 func BenchmarkUintptrMalloc32(b *testing.B) { benchmarkUintptrMalloc(b, 1<<5) }
 func BenchmarkUintptrMalloc64(b *testing.B) { benchmarkUintptrMalloc(b, 1<<6) }
+
+func TestFreedPool(t *testing.T) {
+	var alloc Allocator
+
+	defer alloc.Close()
+
+	p, err := alloc.UintptrMalloc(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mmaps := alloc.Mmaps
+	regs := len(alloc.regs)
+	if err := alloc.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+
+	if g, e := len(alloc.regs), regs; g != e {
+		t.Fatalf("regs %v, want %v: freed region was unmapped, not retained", g, e)
+	}
+
+	q, err := alloc.UintptrMalloc(1 << 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if q != p {
+		t.Fatalf("got %#x, want %#x: allocation did not reuse the retained region", q, p)
+	}
+
+	if g, e := alloc.Mmaps, mmaps; g != e {
+		t.Fatalf("Mmaps %v, want %v", g, e)
+	}
+
+	if err := alloc.UintptrFree(q); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("%+v", alloc)
+	}
+}
+
+func TestSlabBatch(t *testing.T) {
+	if !canCarve {
+		t.Skip("carving not supported on this platform")
+	}
+
+	var alloc Allocator
+
+	defer alloc.Close()
+
+	p, err := alloc.UintptrMalloc(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if g, e := len(alloc.regs), slabBatch; g != e {
+		t.Fatalf("regs %v, want %v: pageSize regions were not acquired in a batch", g, e)
+	}
+
+	if err := alloc.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+
+	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("%+v", alloc)
+	}
+}
+
+func TestSlabBatchFreedPoolBound(t *testing.T) {
+	if !canCarve {
+		t.Skip("carving not supported on this platform")
+	}
+
+	var alloc Allocator
+
+	defer alloc.Close()
+
+	for _, size := range []int{16 << 20, 4 << 20} {
+		p, err := alloc.UintptrMalloc(size - int(headerSize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := alloc.UintptrFree(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if room := alloc.maxFreedSize() - alloc.freedSize; room >= (slabBatch-1)*pageSize {
+		t.Fatalf("test setup left %v bytes in pool, enough for a slab batch", room)
+	}
+
+	p, err := alloc.UintptrMalloc(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alloc.freedSize > alloc.maxFreedSize() {
+		t.Fatalf("freed pool size %v exceeds bound %v", alloc.freedSize, alloc.maxFreedSize())
+	}
+
+	if err := alloc.UintptrFree(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := alloc.Trim(); err != nil {
+		t.Fatal(err)
+	}
+	if alloc.Allocs != 0 || alloc.Mmaps != 0 || alloc.Bytes != 0 || len(alloc.regs) != 0 {
+		t.Fatalf("%+v", alloc)
+	}
+}

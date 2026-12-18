@@ -5,6 +5,6 @@
 //go:build !memory.trace
 // +build !memory.trace
 
-package memory // import "modernc.org/memory"
+package memory // import "github.com/gostdlib/deps/modernc.org/memory"
 
 const trace = false

@@ -4,7 +4,7 @@
 
 //go:build !(linux && (amd64 || arm64 || loong64 || ppc64le || s390x || riscv64 || 386 || arm))
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 import (
 	"bytes"
@@ -467,6 +467,9 @@ more:
 			default:
 				fmt.Fprintf(buf, "%016X", VaUintptr(args))
 			}
+		case "illumos":
+			// Like the system libc: no 0x prefix, NULL is 0.
+			fmt.Fprintf(buf, "%x", VaUintptr(args))
 		default:
 			fmt.Fprintf(buf, "%#0x", VaUintptr(args))
 		}

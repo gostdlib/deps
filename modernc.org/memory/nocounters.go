@@ -5,6 +5,6 @@
 //go:build !memory.counters
 // +build !memory.counters
 
-package memory // import "modernc.org/memory"
+package memory // import "github.com/gostdlib/deps/modernc.org/memory"
 
 const counters = false

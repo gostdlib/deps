@@ -4,7 +4,7 @@
 
 //go:build (!linux && !(386 || arm)) || mips64le
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 import (
 	"unsafe"

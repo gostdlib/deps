@@ -5,6 +5,6 @@
 //go:build !libc.nofsync
 // +build !libc.nofsync
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 const noFsync = false

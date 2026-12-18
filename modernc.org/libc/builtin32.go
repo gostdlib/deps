@@ -4,7 +4,7 @@
 
 //go:build linux && (386 || arm)
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 import (
 	mbits "math/bits"

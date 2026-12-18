@@ -4,7 +4,7 @@
 
 //go:build !linux && (arm || 386)
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 import (
 	"unsafe"
