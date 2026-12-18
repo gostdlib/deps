@@ -4,7 +4,7 @@
 
 //go:build linux && (amd64 || arm64 || loong64 || ppc64le || s390x || riscv64 || 386 || arm || mips64le)
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 // int statfs(const char *path, struct statfs *buf);
 // Wrapper for ___statfs from ccgo-transpiled musl.

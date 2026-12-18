@@ -9,7 +9,7 @@
 // and friends is used that works like sbrk(2). Additionally free becomes a
 // nop.
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 import (
 	"math"

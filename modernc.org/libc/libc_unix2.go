@@ -4,7 +4,7 @@
 
 //go:build illumos
 
-package libc // import "modernc.org/libc"
+package libc // import "github.com/gostdlib/deps/modernc.org/libc"
 
 import (
 	"github.com/gostdlib/deps/modernc.org/libc/sys/types"

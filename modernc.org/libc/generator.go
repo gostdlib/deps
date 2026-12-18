@@ -18,9 +18,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/gostdlib/deps/modernc.org/cc/v4"
-	ccgo "github.com/gostdlib/deps/modernc.org/ccgo/v4/lib"
-	util "github.com/gostdlib/deps/modernc.org/fileutil/ccgo"
+	"modernc.org/cc/v4"
+	ccgo "modernc.org/ccgo/v4/lib"
+	util "modernc.org/fileutil/ccgo"
 	"github.com/gostdlib/deps/modernc.org/libc/internal/archive"
 )
 
@@ -126,8 +126,33 @@ func main() {
 	util.Shell(nil, "sh", "-c", fmt.Sprintf("rm -rf %s", filepath.Join(libRoot, "src", "malloc/*")))
 	util.Shell(nil, "sh", "-c", fmt.Sprintf("rm -rf %s", filepath.Join(libRoot, "src", "math", muslArch+"/*")))
 	util.Shell(nil, "sh", "-c", fmt.Sprintf("rm -rf %s", filepath.Join(libRoot, "src", "mq/*")))
-	util.Shell(nil, "sh", "-c", fmt.Sprintf("rm -rf %s", filepath.Join(libRoot, "src", "sched/*")))
-	util.Shell(nil, "sh", "-c", fmt.Sprintf("rm -rf %s", filepath.Join(libRoot, "src", "thread/*")))
+	// pthreads are implemented in pthread_musl.go and sched_yield in
+	// libc_musl.go. Keep only what translates on top of the Go atomics and the
+	// Go __timedwait_cp/__wake, see https://gitlab.com/cznic/libc/-/issues/55.
+	// sched_getcpu.c uses the vDSO.
+	keepOnly(filepath.Join(libRoot, "src", "sched"),
+		"affinity.c",
+		"sched_cpucount.c",
+		"sched_get_priority_max.c",
+		"sched_getparam.c",
+		"sched_getscheduler.c",
+		"sched_rr_get_interval.c",
+		"sched_setparam.c",
+		"sched_setscheduler.c",
+	)
+	keepOnly(filepath.Join(libRoot, "src", "thread"),
+		"pthread_kill.c",
+		"pthread_testcancel.c",
+		"sem_destroy.c",
+		"sem_getvalue.c",
+		"sem_init.c",
+		"sem_open.c",
+		"sem_post.c",
+		"sem_timedwait.c",
+		"sem_trywait.c",
+		"sem_unlink.c",
+		"sem_wait.c",
+	)
 	util.Shell(nil, "sh", "-c", fmt.Sprintf("rm -rf %s", filepath.Join(libRoot, "src", "string", "aarch64")))
 
 	switch target {
@@ -262,6 +287,7 @@ func main() {
 			"-ignore-unsupported-alignment",
 			"-isystem", "",
 			"-hide", "strlen", // https://gitlab.com/cznic/sqlite/-/merge_requests/88
+			"-hide", "__libc_sigaction", // implemented in libc_musl.go, https://gitlab.com/cznic/libc/-/issues/53
 		}
 		switch target {
 		case "linux/s390x":
@@ -342,6 +368,38 @@ func main() {
 			}
 		}
 	}
+
+	// native_musl.go implements these hot routines natively on every musl
+	// target. Rename the transpiled definitions out of the way after adding
+	// tracing; call sites keep the X names and so reach the native code, and
+	// native_musl_test.go checks the native routines against the renamed
+	// originals. (On linux/arm musl's memcpy is assembly and never
+	// transpiled; the hand-written one in libc_musl_linux_arm.go carries the
+	// ___musl_memcpy name itself, so that sed is a no-op there.)
+	for _, name := range []string{"fabs", "memcmp", "memcpy", "memmove", "memset", "qsort", "strcspn"} {
+		util.MustShell(true, nil, "sed", "-i", fmt.Sprintf(`s/^func X%s(/func ___musl_%s(/`, name, name), fn)
+	}
+
+	// The environment functions are renamed the same way and wrapped, in the
+	// generated file so that every arch stays consistent until regenerated,
+	// by versions that mirror the change to the Go environment. See
+	// https://gitlab.com/cznic/libc/-/issues/58.
+	for _, name := range []string{"clearenv", "putenv", "setenv", "unsetenv"} {
+		util.MustShell(true, nil, "sed", "-i", fmt.Sprintf(`s/^func X%s(/func ___musl_%s(/`, name, name), fn)
+	}
+	envOut, err := os.OpenFile(fn, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		fail(1, "%s\n", err)
+	}
+
+	if _, err := envOut.WriteString(envWrappers); err != nil {
+		fail(1, "%s\n", err)
+	}
+
+	if err := envOut.Close(); err != nil {
+		fail(1, "%s\n", err)
+	}
+
 	//TODO use qbecc/lib
 	// switch target {
 	// case "linux/amd64":
@@ -387,3 +445,59 @@ func traceLine(s string) string {
 	b.WriteString("}")
 	return b.String()
 }
+
+// keepOnly removes everything in dir except the named entries.
+func keepOnly(dir string, keep ...string) {
+	m := map[string]bool{}
+	for _, v := range keep {
+		m[v] = true
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		util.Fatalf(true, "%v", err)
+	}
+
+	for _, e := range ents {
+		if !m[e.Name()] {
+			util.Shell(nil, "rm", "-rf", filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// envWrappers is appended to the generated file. The transpiled musl
+// functions keep the C environment; these keep the Go environment in step so
+// that os.Getenv and friends agree with getenv. The helpers are in
+// libc_musl.go.
+const envWrappers = `
+// The environment functions below wrap the transpiled musl versions, renamed
+// to ___musl_*, and mirror successful changes to the Go environment. See
+// https://gitlab.com/cznic/libc/-/issues/58.
+
+func Xsetenv(tls *TLS, var1 uintptr, value uintptr, overwrite int32) (r int32) {
+	if r = ___musl_setenv(tls, var1, value, overwrite); r == 0 {
+		envMirrorSet(GoString(var1), GoString(Xgetenv(tls, var1)))
+	}
+	return r
+}
+
+func Xunsetenv(tls *TLS, name uintptr) (r int32) {
+	if r = ___musl_unsetenv(tls, name); r == 0 {
+		envMirrorUnset(GoString(name))
+	}
+	return r
+}
+
+func Xputenv(tls *TLS, s uintptr) (r int32) {
+	if r = ___musl_putenv(tls, s); r == 0 {
+		envMirrorPut(GoString(s))
+	}
+	return r
+}
+
+func Xclearenv(tls *TLS) (r int32) {
+	if r = ___musl_clearenv(tls); r == 0 {
+		envMirrorClear()
+	}
+	return r
+}
+`
